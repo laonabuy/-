@@ -1,0 +1,459 @@
+import json
+import re
+from typing import Dict, List, Optional
+
+class StoryGenerator:
+    def __init__(self):
+        self.story_data = {
+            "genre": None,           # 故事类型
+            "setting": None,         # 时间地点
+            "protagonist": {},       # 主角信息
+            "goal": None,            # 核心目标
+            "obstacles": [],         # 阻碍
+            "supporting_chars": [],  # 配角
+            "mood": None,            # 基调
+            "details": {},           # 细节补充
+        }
+        self.current_stage = 0
+        self.stages = [
+            "genre", "setting", "protagonist", "goal", 
+            "obstacles", "supporting", "mood", "details"
+        ]
+        self.generated_paragraphs = []
+        
+    def get_next_question(self) -> str:
+        """根据当前阶段返回引导问题"""
+        questions = {
+            "genre": "你想写一个什么类型的故事？（如：悬疑、爱情、科幻、武侠、都市、奇幻、历史等）",
+            "setting": "故事发生在什么时代和地点？请尽可能具体（例如：2024年的上海弄堂 / 架空的蒸汽朋克世界 / 唐朝长安）",
+            "protagonist": "请描述你的主角：\n- 姓名/称呼\n- 年龄\n- 职业或身份\n- 性格特点（至少2个）\n- 一个不为人知的秘密或弱点",
+            "goal": "主角最迫切想要达成什么目标？这个目标对他/她为什么如此重要？",
+            "obstacles": "主角在达成目标的过程中会遇到什么阻碍？（可以是人物、环境、内心矛盾等，至少列举1-2个）",
+            "supporting": "有没有重要的配角？请简单描述：\n- 与主角的关系\n- 对主角是帮助还是阻碍\n- 这个角色的动机是什么",
+            "mood": "你希望故事整体是什么基调？（如：温暖治愈、紧张压抑、黑色幽默、热血激昂、 bittersweet苦乐参半）",
+            "details": "最后，有没有什么特别的细节想让故事更真实？（例如：特定的道具、口头禅、场景氛围、文化背景等）"
+        }
+        
+        if self.current_stage < len(self.stages):
+            stage = self.stages[self.current_stage]
+            return questions.get(stage, "请继续补充...")
+        return None
+    
+    def process_input(self, user_input: str) -> Dict:
+        """处理用户输入，可能返回追问或故事段落"""
+        stage = self.stages[self.current_stage]
+        result = {
+            "type": "follow_up",  # follow_up 或 paragraph
+            "content": "",
+            "data": None
+        }
+        
+        if stage == "genre":
+            self.story_data["genre"] = user_input.strip()
+            # 根据类型追问以增强真实性
+            follow_ups = {
+                "悬疑": "悬疑故事需要可信的动机。请问犯罪/事件的核心动机是什么？（金钱、复仇、爱情、权力？）",
+                "科幻": "科幻需要自洽的设定。这个世界有一项什么关键技术或规则？它如何影响日常生活？",
+                "武侠": "江湖中有什么特殊的规矩或门派设定？武功体系是偏向写实还是奇幻？",
+                "历史": "基于真实历史还是架空？如果是真实历史，大致对应哪个具体年份或事件？",
+                "爱情": "两人相遇的契机是什么？他们之间最大的现实阻碍是什么？",
+                "都市": "故事聚焦都市生活的哪个切面？（职场、租房、婚恋、创业、阶层差异？）"
+            }
+            matched = False
+            for key, question in follow_ups.items():
+                if key in user_input:
+                    result["content"] = question
+                    matched = True
+                    break
+            if not matched:
+                result["content"] = f"好的，{user_input}类型。为了让故事更真实，能告诉我这个世界/背景有什么独特的规则或氛围吗？"
+                
+        elif stage == "setting":
+            self.story_data["setting"] = user_input.strip()
+            # 追问感官细节
+            result["content"] = "这个地点有什么特别的感官细节吗？比如：空气中常年弥漫的味道、标志性的声音、特有的天气或光线？"
+            
+        elif stage == "protagonist":
+            self.story_data["protagonist"]["raw"] = user_input.strip()
+            # 解析主角信息并追问
+            lines = [l.strip() for l in user_input.split('\n') if l.strip()]
+            for line in lines:
+                if '名' in line or '称呼' in line:
+                    self.story_data["protagonist"]["name"] = line.split('：')[-1].split(':')[-1].strip()
+                elif '岁' in line or '年龄' in line:
+                    self.story_data["protagonist"]["age"] = line
+                elif '业' in line or '身份' in line:
+                    self.story_data["protagonist"]["job"] = line
+                elif '格' in line:
+                    self.story_data["protagonist"]["personality"] = line
+                elif '密' in line or '弱点' in line:
+                    self.story_data["protagonist"]["secret"] = line
+            
+            name = self.story_data["protagonist"].get("name", "主角")
+            result["content"] = f"{name}在故事开始前，生活中最习以为常的一件事是什么？（这个细节会让角色更真实）"
+            
+        elif stage == "goal":
+            self.story_data["goal"] = user_input.strip()
+            # 追问目标的代价
+            result["content"] = "如果主角最终无法达成这个目标，最坏的结果是什么？他/她愿意为此付出多大的代价？"
+            
+        elif stage == "obstacles":
+            self.story_data["obstacles"].append(user_input.strip())
+            # 追问障碍的可信度
+            result["content"] = "这个阻碍背后，有没有更深层的成因？（比如：一个人之所以成为反派，是因为他曾经经历了什么？）"
+            
+        elif stage == "supporting":
+            self.story_data["supporting_chars"].append(user_input.strip())
+            result["content"] = "这个配角有没有一个与主角形成对照的习惯或信念？（对比能让角色更立体）"
+            
+        elif stage == "mood":
+            self.story_data["mood"] = user_input.strip()
+            result["content"] = "你希望故事的开场是平静的还是充满冲突的？第一句想出现什么意象？"
+            
+        elif stage == "details":
+            self.story_data["details"]["raw"] = user_input.strip()
+            # 生成故事段落
+            result["type"] = "paragraph"
+            result["content"] = self._generate_story()
+            result["data"] = self.story_data
+            
+        self.current_stage += 1
+        return result
+    
+    def _generate_story(self) -> str:
+        """根据收集的所有信息生成故事段落"""
+        data = self.story_data
+        p = data["protagonist"]
+        name = p.get("name", "他")
+        age = p.get("age", "")
+        job = p.get("job", "")
+        personality = p.get("personality", "")
+        secret = p.get("secret", "")
+        
+        paragraphs = []
+        
+        # 开场段落 - 建立氛围
+        setting = data["setting"]
+        mood = data["mood"]
+        genre = data["genre"]
+        
+        opening = f"【开场】\n"
+        
+        # 根据基调选择开场方式
+        if "压抑" in mood or "悬疑" in genre:
+            opening += f"{setting}。{name}站在窗前，手指无意识地摩挲着口袋里那枚已经发旧的硬币。"
+        elif "温暖" in mood or "治愈" in mood:
+            opening += f"{setting}。晨光斜斜地切进房间，{name}揉了揉眼睛，习惯性地伸手去够床头柜上那杯凉透的茶。"
+        elif "热血" in mood:
+            opening += f"{setting}。{name}深吸一口气，指节因为用力而发白——今天就是决定一切的日子。"
+        else:
+            opening += f"{setting}。{name}像往常一样穿过那条熟悉的街道，却没注意到今天的风比往常冷了一些。"
+            
+        # 加入主角身份
+        if job:
+            opening += f"作为一名{job.split('：')[-1].split(':')[-1].strip() if '：' in job else job}，"
+        else:
+            opening += f"在这个位置上待了太久，"
+            
+        opening += f"他早已学会把{personality.split('：')[-1].split(':')[-1].strip() if personality and '：' in personality else '自己的真实想法'}藏在平静的表情后面。"
+        
+        if secret:
+            opening += f"没有人知道，{secret.split('：')[-1].split(':')[-1].strip() if '：' in secret else secret}。"
+            
+        paragraphs.append(opening)
+        
+        # 冲突段落
+        goal = data["goal"]
+        obstacles = data["obstacles"]
+        
+        conflict = f"\n【冲突】\n"
+        conflict += f"但现在，一切都变了。{name}必须{goal}。"
+        if obstacles:
+            conflict += f"然而，{obstacles[0].split('：')[-1].split(':')[-1].strip() if '：' in obstacles[0] else obstacles[0]}像一堵无形的墙横在面前。"
+            if len(obstacles) > 1:
+                conflict += f"更麻烦的是，{obstacles[1].split('：')[-1].split(':')[-1].strip() if '：' in obstacles[1] else obstacles[1]}。"
+                
+        # 加入配角互动
+        if data["supporting_chars"]:
+            sc = data["supporting_chars"][0]
+            conflict += f"\n\n就在他犹豫不决时，{sc.split('：')[-1].split(':')[-1].strip() if '：' in sc else '一个熟悉的声音从背后传来'}。"
+            
+        paragraphs.append(conflict)
+        
+        # 细节段落 - 增强真实感
+        details = data["details"]
+        detail_para = f"\n【细节】\n"
+        if "raw" in details:
+            detail_text = details["raw"]
+            detail_para += f"空气中弥漫着{detail_text.split('：')[-1].split(':')[-1].strip() if '：' in detail_text else detail_text}的味道。"
+        else:
+            detail_para += "时间仿佛在这一刻凝固了。"
+            
+        # 根据类型加入特定细节
+        if "悬疑" in genre:
+            detail_para += "远处传来警笛声，但分不清是朝哪个方向去的。"
+        elif "爱情" in genre:
+            detail_para += "他想起她说过，最喜欢的就是现在这个时刻——天还没完全亮，但已经能看清对方的眼睛。"
+        elif "科幻" in genre:
+            detail_para += "全息屏幕上跳动着红色的警告，但系统语音依然保持着那种令人不适的平静。"
+            
+        paragraphs.append(detail_para)
+        
+        # 结尾悬念
+        ending = f"\n【悬念】\n"
+        ending += f"{name}知道，从这一刻起，再也没有回头路了。"
+        if secret:
+            ending += f"而那个{secret.split('：')[-1].split(':')[-1].strip() if '：' in secret else secret}，或许正是解开一切的关键，也可能是将他推向深渊的最后一块石头。"
+        else:
+            ending += "窗外的天色正在变化，就像他此刻无法预测的命运。"
+            
+        paragraphs.append(ending)
+        
+        return "\n".join(paragraphs)
+    
+    def refine_story(self, user_feedback: str, current_story: str) -> str:
+        """根据用户反馈优化故事"""
+        feedback_lower = user_feedback.lower()
+        
+        if "细节" in feedback_lower or "真实" in feedback_lower:
+            return self._add_realism(current_story)
+        elif "紧张" in feedback_lower or "节奏" in feedback_lower:
+            return self._increase_pacing(current_story)
+        elif "对话" in feedback_lower:
+            return self._add_dialogue(current_story)
+        elif "长" in feedback_lower or "更多" in feedback_lower:
+            return self._expand_story(current_story)
+        else:
+            return self._general_improve(current_story, user_feedback)
+    
+    def _add_realism(self, story: str) -> str:
+        """增加真实细节"""
+        realism_additions = [
+            "\n\n【补充细节】\n他的手机在口袋里震了一下，是母亲发来的微信：'记得吃饭。'他盯着这三个字看了很久，拇指悬在屏幕上方，最终没有回复。",
+            "\n\n【补充细节】\n咖啡已经凉了，杯壁上凝结的水珠顺着桌面蔓延，在文件上洇出一小片蓝色的墨迹——那是他昨天才签好的合同。",
+            "\n\n【补充细节】\n地铁里的广播声含糊不清，但他已经不需要听清。五年了，同样的路线，他甚至能凭身体的记忆在正确的站点醒来。"
+        ]
+        import random
+        return story + random.choice(realism_additions)
+    
+    def _increase_pacing(self, story: str) -> str:
+        """加快节奏"""
+        # 简化描述，增加短句
+        lines = story.split('\n')
+        fast_lines = []
+        for line in lines:
+            if len(line) > 30 and '。' in line:
+                parts = line.split('。')
+                fast_lines.extend([p + '。' for p in parts if p.strip()])
+            else:
+                fast_lines.append(line)
+        return '\n'.join(fast_lines)
+    
+    def _add_dialogue(self, story: str) -> str:
+        """增加对话"""
+        dialogue = '''
+        
+【对话片段】
+
+"你确定要这么做？"对面的声音很轻，但每个字都像砸在桌面上。
+
+他没有立刻回答。窗外的雨下得更大了。
+
+"我没有选择。"他终于开口，声音比自己想象的还要沙哑，"从一开始就没有。"
+
+"每个人都有选择。"那人站起身，椅子在地板上划出刺耳的声响，"只是你选择了假装看不见。"'''
+        return story + dialogue
+    
+    def _expand_story(self, story: str) -> str:
+        """扩展故事"""
+        expansion = '''
+        
+【延展】
+
+他想起三年前的那个下午。同样的雨，同样的街道，只是那时候他还相信事情会有转机。母亲坐在医院走廊的塑料椅上，手里攥着皱巴巴的缴费单，没有哭，只是反复地说："会好的，都会好的。"
+
+那时候他真的信了。
+
+现在他明白了，有些转折不是突然发生的。它们像慢性病一样潜伏在日常的缝隙里——一次加班，一次沉默，一次假装没看见的微信消息——直到某天你突然发现，自己已经站在悬崖边上了，而身后早就没了路。
+
+手机又震了一下。这次他看都没看。'''
+        return story + expansion
+    
+    def _general_improve(self, story: str, feedback: str) -> str:
+        """通用改进"""
+        return f'''{story}
+
+【根据反馈调整】
+（基于你的反馈：" {feedback} "）
+
+作者注：故事目前建立在以下真实感支柱上——
+- 主角的日常习惯（增强代入感）
+- 具体的感官细节（温度、声音、气味）
+- 未解决的内心矛盾（秘密/弱点）
+- 现实代价的呈现（目标失败的后果）
+
+请告诉我你希望在哪个方向继续深化，我可以进一步扩展：
+1. 增加某个配角的背景故事
+2. 细化核心冲突的升级过程  
+3. 补充环境氛围的描写
+4. 设计一个关键的转折场景'''
+
+
+def run_interactive_story_generator():
+    """运行交互式故事生成器"""
+    print("=" * 60)
+    print("📝 交互式故事生成器")
+    print("=" * 60)
+    print("我会通过一系列问题收集故事要素，并实时追问以增强真实感。\n")
+    
+    generator = StoryGenerator()
+    
+    while True:
+        question = generator.get_next_question()
+        if question is None:
+            break
+            
+        print(f"\n{'─' * 50}")
+        print(f"💬 {question}")
+        print('─' * 50)
+        
+        user_input = input("你的回答：").strip()
+        
+        if not user_input:
+            print("请输入内容继续...")
+            continue
+            
+        result = generator.process_input(user_input)
+        
+        if result["type"] == "follow_up":
+            print(f"\n🔍 追问：{result['content']}")
+            follow_up_input = input("你的回答：").strip()
+            # 将追问回答存入对应阶段
+            stage = generator.stages[generator.current_stage - 1]
+            if stage not in generator.story_data["details"]:
+                generator.story_data["details"][stage + "_follow_up"] = follow_up_input
+            else:
+                generator.story_data["details"][stage + "_follow_up"] = follow_up_input
+                
+        elif result["type"] == "paragraph":
+            print("\n" + "=" * 60)
+            print("✨ 你的故事段落已生成：")
+            print("=" * 60)
+            print(result["content"])
+            
+            # 保存故事
+            story_text = result["content"]
+            
+            while True:
+                print("\n" + "─" * 50)
+                print("选项：")
+                print("1. 继续优化（告诉我具体方向，如：增加细节/加快节奏/增加对话/扩展内容）")
+                print("2. 重新开始新故事")
+                print("3. 结束")
+                print("─" * 50)
+                
+                choice = input("请选择（1/2/3）：").strip()
+                
+                if choice == "1":
+                    feedback = input("\n请描述你的优化方向：").strip()
+                    story_text = generator.refine_story(feedback, story_text)
+                    print("\n" + "=" * 60)
+                    print("✨ 优化后的故事：")
+                    print("=" * 60)
+                    print(story_text)
+                    
+                elif choice == "2":
+                    return run_interactive_story_generator()
+                    
+                elif choice == "3":
+                    # 保存到文件
+                    try:
+                        with open("generated_story.txt", "w", encoding="utf-8") as f:
+                            f.write(story_text)
+                        print("\n💾 故事已保存到 generated_story.txt")
+                    except:
+                        pass
+                    print("\n感谢使用！再见 👋")
+                    return
+                else:
+                    print("无效选择，请重新输入。")
+
+
+# 非交互式演示版本（用于展示代码逻辑）
+def demo_mode():
+    """演示模式：展示完整流程"""
+    print("=" * 60)
+    print("📝 故事生成器 - 演示模式")
+    print("=" * 60)
+    print("以下是模拟的完整交互流程：\n")
+    
+    generator = StoryGenerator()
+    
+    # 模拟用户输入
+    demo_inputs = [
+        "悬疑推理",  # 类型
+        "2019年冬天，东北某座资源枯竭的小城",  # 背景
+        "陈默\n32岁\n前刑警，现为殡仪馆夜班司机\n性格：寡言、观察力极强、有道德洁癖\n秘密：三年前一次行动失误导致搭档死亡，一直隐瞒真相",  # 主角
+        "找出最近连环失踪案的真凶，以此赎清当年的罪过",  # 目标
+        "真凶似乎对他的过去了如指掌，总在案发现场留下与他当年失误有关的线索",  # 阻碍
+        "林小满，报社实习记者\n关系：执着追查失踪案，多次找陈默采访\n动机：她的姐姐是第一个失踪者\n信念：真相比安全更重要",  # 配角
+        "压抑中带着一丝悲悯，像冬天下午四点的阳光",  # 基调
+        "殡仪馆里永远有一股消毒水混着百合花的味道；陈默习惯在开车时听老式广播，信号不好时会有沙沙的杂音"  # 细节
+    ]
+    
+    stage_names = ["故事类型", "时间地点", "主角设定", "核心目标", 
+                   "主要阻碍", "重要配角", "故事基调", "真实细节"]
+    
+    for i, (stage, user_input) in enumerate(zip(stage_names, demo_inputs)):
+        print(f"\n{'─' * 50}")
+        print(f"💬 问题 {i+1}/8：{stage}")
+        print('─' * 50)
+        print(f"用户回答：{user_input[:50]}...")
+        
+        result = generator.process_input(user_input)
+        
+        if result["type"] == "follow_up":
+            print(f"\n🔍 追问：{result['content'][:60]}...")
+            # 模拟追问回答
+            follow_ups = [
+                "凶手模仿了当年案件的作案手法，但细节上有微妙差异",
+                "空气中永远飘着烧煤的味道，天空是灰白色的，下午四点天就黑了",
+                "他每晚都会检查车门是否锁好，即使只是在殡仪馆内部移动",
+                "如果失败，会有更多人失踪，而他将永远无法面对搭档的遗孀",
+                "凶手曾是当年案件的目击者，因为陈默的隐瞒而失去了正义",
+                "她不相信'过去的事就让它过去'，认为逃避是对受害者的二次伤害",
+                "开场是一个普通的夜班，陈默在运送一具无名尸体时发现死者手心里攥着一张旧报纸",
+                "陈默的广播里正在播放二十年前的老歌，而这首歌恰好是当年搭档最喜欢的"
+            ]
+            print(f"追问回答：{follow_ups[i][:50]}...")
+            generator.story_data["details"][generator.stages[i] + "_follow_up"] = follow_ups[i]
+    
+    print("\n" + "=" * 60)
+    print("✨ 生成的故事段落：")
+    print("=" * 60)
+    print(result["content"])
+    
+    print("\n" + "─" * 50)
+    print("📋 完整故事数据：")
+    print("─" * 50)
+    print(json.dumps(generator.story_data, ensure_ascii=False, indent=2))
+
+
+if __name__ == "__main__":
+    print("请选择运行模式：")
+    print("1. 交互模式（推荐）- 会逐一提问并实时追问")
+    print("2. 演示模式 - 展示完整的模拟流程和输出")
+    
+    mode = input("\n请输入 1 或 2：").strip()
+    
+    if mode == "2":
+        demo_mode()
+    else:
+        try:
+            run_interactive_story_generator()
+        except KeyboardInterrupt:
+            print("\n\n已中断。感谢使用！")
+        except EOFError:
+            # 如果在非交互环境运行，自动切换到演示模式
+            print("\n检测到非交互环境，自动切换到演示模式...\n")
+            demo_mode()
